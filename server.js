@@ -1,4 +1,6 @@
 const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
 const dotenv = require('dotenv');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -15,6 +17,55 @@ dotenv.config();
 connectDB();
 
 const app = express();
+const httpServer = http.createServer(app);
+
+const io = new Server(httpServer, {
+  cors: {
+    origin: process.env.CLIENT_URL || 'http://localhost:3000',
+    credentials: true,
+  },
+});
+
+// Make io accessible to controllers
+app.set('io', io);
+
+const Message = require('./src/models/Message');
+const User = require('./src/models/User');
+const jwt = require('jsonwebtoken');
+
+io.on('connection', (socket) => {
+  console.log(`Socket connected: ${socket.id}`);
+
+  // Authenticate socket via token query param
+  const token = socket.handshake.auth?.token;
+  let socketUser = null;
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      User.findById(decoded.id).select('name role').then((u) => {
+        socketUser = u;
+      });
+    } catch {
+      // invalid token — chat events will be ignored
+    }
+  }
+
+  // Handle incoming chat message
+  socket.on('chat:send', async ({ text }) => {
+    if (!socketUser || !text || !text.trim()) return;
+    try {
+      const msg = await Message.create({ user: socketUser._id, text: text.trim() });
+      const populated = await Message.findById(msg._id).populate('user', 'name role').lean();
+      io.emit('chat:message', populated);
+    } catch (err) {
+      console.error('Chat save error:', err.message);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`Socket disconnected: ${socket.id}`);
+  });
+});
 
 // Security middleware
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -62,6 +113,7 @@ app.use('/api/auth', require('./src/routes/auth'));
 app.use('/api/eod', require('./src/routes/eod'));
 app.use('/api/reactions', require('./src/routes/reactions'));
 app.use('/api/comments', require('./src/routes/comments'));
+app.use('/api/chat', require('./src/routes/chat'));
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -84,7 +136,7 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
+httpServer.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
 

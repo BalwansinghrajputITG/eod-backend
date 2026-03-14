@@ -81,6 +81,12 @@ exports.createEOD = async (req, res) => {
       sendSlackNotification(req.user, report).catch((err) => console.error('Slack notification failed:', err.message));
     }
 
+    // Emit real-time event to all connected clients
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('eod:new', populatedReport);
+    }
+
     res.status(201).json({ success: true, data: populatedReport });
   } catch (error) {
     if (error.code === 11000) {
@@ -237,6 +243,12 @@ exports.updateEOD = async (req, res) => {
       .populate('user', 'name email department avatar')
       .populate({ path: 'reactions', populate: { path: 'user', select: 'name' } })
       .populate({ path: 'comments', populate: { path: 'user', select: 'name avatar' } });
+
+    // Emit real-time update event
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('eod:updated', updatedReport);
+    }
 
     res.status(200).json({ success: true, data: updatedReport });
   } catch (error) {
